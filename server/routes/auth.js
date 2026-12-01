@@ -9,7 +9,11 @@ import { sendOtpEmail } from "../utils/mailer.js";
 
 const router = Router();
 
-const MAX_ATTEMPTS = 5;
+// ---------- Constants ----------
+const MAX_ATTEMPTS = 5;                   // የOTP ሙከራ ገደብ
+const OTP_TTL_MS = 5 * 60 * 1000;         // OTP የሚቆይበት ጊዜ (5 ደቂቃ)
+const RESEND_COOLDOWN_MS = 60 * 1000;     // ዳግም ለመጠየቅ የሚጠበቅ ጊዜ (60 ሰከንድ)
+const RESET_TOKEN_TTL_MS = 10 * 60 * 1000; // የreset token ጊዜ (10 ደቂቃ)
 
 // ---------- Validation schemas ----------
 const emailSchema = z.object({ email: z.string().email().toLowerCase() });
@@ -97,15 +101,30 @@ router.post("/request-otp", async (req, res) => {
   if (!parsed.success) return res.status(400).json({ message: "Invalid email" });
 
   const { email } = parsed.data;
-  const generic = { message: "If the account exists, a code has been sent." };
+
+  // ኢሜይሉ ቢኖርም ባይኖርም ተመሳሳይ መልስ (ኢሜይሉ መኖሩን ለአጥቂ እንዳናሳይ)
+  const generic = {
+    message: "If the account exists, a code has been sent.",
+    expiresIn: OTP_TTL_MS / 1000,
+    resendAfter: RESEND_COOLDOWN_MS / 1000,
+  };
 
   try {
     const user = await db.collection("users").doc(email).get();
     if (user.exists) {
+      const otpRef = db.collection("otps").doc(email);
+      const existing = await otpRef.get();
+      const lastSent = existing.exists ? existing.data().createdAt : 0;
+
+      // Resend ገደብ፦ ከ60 ሰከንድ በፊት ሁለተኛ ኮድ አይላክም
+      if (lastSent && Date.now() - lastSent < RESEND_COOLDOWN_MS) {
+        return res.json(generic);
+      }
+
       const otp = generateOtp();
-      await db.collection("otps").doc(email).set({
+      await otpRef.set({
         otpHash: await hashOtp(otp),
-        expiresAt: Date.now() + 5 * 60 * 1000,
+        expiresAt: Date.now() + OTP_TTL_MS,
         attempts: 0,
         createdAt: Date.now(),
       });
@@ -115,7 +134,6 @@ router.post("/request-otp", async (req, res) => {
     console.error("request-otp error:", err);
   }
 
-  // ሁልጊዜ ተመሳሳይ መልስ፦ ኢሜይሉ መኖሩን ለአጥቂ እንዳናሳይ
   res.json(generic);
 });
 
@@ -134,6 +152,7 @@ router.post("/verify-otp", async (req, res) => {
 
     const data = snap.data();
 
+    // ጊዜው ካለፈ ወይም ሙከራው ከተሟጠጠ ኮዱ ይሰረዛል
     if (!data.otpHash || Date.now() > data.expiresAt || data.attempts >= MAX_ATTEMPTS) {
       await ref.delete();
       return res.status(400).json(invalid);
@@ -147,7 +166,10 @@ router.post("/verify-otp", async (req, res) => {
 
     // ትክክል ነው፦ አንድ ጊዜ የሚሰራ reset token
     const jti = crypto.randomUUID();
-    await ref.set({ resetJti: jti, resetExpiresAt: Date.now() + 10 * 60 * 1000 });
+    await ref.set({
+      resetJti: jti,
+      resetExpiresAt: Date.now() + RESET_TOKEN_TTL_MS,
+    });
 
     const resetToken = jwt.sign(
       { email, purpose: "password-reset", jti },

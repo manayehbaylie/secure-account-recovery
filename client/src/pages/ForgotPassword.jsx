@@ -14,9 +14,16 @@ export default function ForgotPassword() {
     e.preventDefault();
     setLoading(true);
     try {
-      await api.post("/auth/request-otp", { email });
+      const { data } = await api.post("/auth/request-otp", { email });
       toast.success("If the account exists, a code has been sent.");
-      navigate("/verify-otp", { state: { email } });
+      navigate("/verify-otp", {
+        state: {
+          email,
+          sentAt: Date.now(),
+          expiresIn: data.expiresIn,
+          resendAfter: data.resendAfter,
+        },
+      });
     } catch (err) {
       toast.error(err.response?.data?.message || "Something went wrong");
     } finally {
