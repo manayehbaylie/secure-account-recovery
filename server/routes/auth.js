@@ -10,9 +10,9 @@ import { sendOtpEmail } from "../utils/mailer.js";
 const router = Router();
 
 // ---------- Constants ----------
-const MAX_ATTEMPTS = 5;                   // የOTP ሙከራ ገደብ
-const OTP_TTL_MS = 5 * 60 * 1000;         // OTP የሚቆይበት ጊዜ (5 ደቂቃ)
-const RESEND_COOLDOWN_MS = 60 * 1000;     // ዳግም ለመጠየቅ የሚጠበቅ ጊዜ (60 ሰከንድ)
+const MAX_ATTEMPTS = 5;                    // የOTP ሙከራ ገደብ
+const OTP_TTL_MS = 5 * 60 * 1000;          // OTP የሚቆይበት ጊዜ (5 ደቂቃ)
+const RESEND_COOLDOWN_MS = 60 * 1000;      // ዳግም ለመጠየቅ የሚጠበቅ ጊዜ (60 ሰከንድ)
 const RESET_TOKEN_TTL_MS = 10 * 60 * 1000; // የreset token ጊዜ (10 ደቂቃ)
 
 // ---------- Validation schemas ----------
@@ -111,24 +111,35 @@ router.post("/request-otp", async (req, res) => {
 
   try {
     const user = await db.collection("users").doc(email).get();
-    if (user.exists) {
-      const otpRef = db.collection("otps").doc(email);
-      const existing = await otpRef.get();
-      const lastSent = existing.exists ? existing.data().createdAt : 0;
+    if (!user.exists) {
+      console.log("request-otp: no account for this email (nothing sent)");
+      return res.json(generic);
+    }
 
-      // Resend ገደብ፦ ከ60 ሰከንድ በፊት ሁለተኛ ኮድ አይላክም
-      if (lastSent && Date.now() - lastSent < RESEND_COOLDOWN_MS) {
-        return res.json(generic);
-      }
+    const otpRef = db.collection("otps").doc(email);
+    const existing = await otpRef.get();
+    const lastSent = existing.exists ? existing.data().createdAt : 0;
 
-      const otp = generateOtp();
-      await otpRef.set({
-        otpHash: await hashOtp(otp),
-        expiresAt: Date.now() + OTP_TTL_MS,
-        attempts: 0,
-        createdAt: Date.now(),
-      });
+    // Resend ገደብ፦ ከ60 ሰከንድ በፊት ሁለተኛ ኮድ አይላክም
+    if (lastSent && Date.now() - lastSent < RESEND_COOLDOWN_MS) {
+      console.log("request-otp: blocked by 60s cooldown");
+      return res.json(generic);
+    }
+
+    const otp = generateOtp();
+    await otpRef.set({
+      otpHash: await hashOtp(otp),
+      expiresAt: Date.now() + OTP_TTL_MS,
+      attempts: 0,
+      createdAt: Date.now(),
+    });
+
+    try {
       await sendOtpEmail(email, otp);
+    } catch (mailErr) {
+      // መላክ ከከሸፈ ኮዱን ሰርዝ፣ ተጠቃሚው በ60 ሰከንድ እንዳይታገድ
+      await otpRef.delete();
+      console.error("request-otp: EMAIL SEND FAILED:", mailErr.message);
     }
   } catch (err) {
     console.error("request-otp error:", err);
