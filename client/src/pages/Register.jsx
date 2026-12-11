@@ -19,11 +19,11 @@ export default function Register() {
     try {
       await api.post("/auth/register", {
         fullName: form.fullName,
-        email: form.email,
+        email: form.email.trim().toLowerCase(),
         password: form.password,
       });
       toast.success("Account created. Please sign in.");
-      navigate("/login");
+      navigate("/login", { replace: true });
     } catch (err) {
       toast.error(err.response?.data?.message || "Something went wrong");
     } finally {
@@ -49,10 +49,14 @@ export default function Register() {
 
         <Field label="Full Name" icon={User} required value={form.fullName}
           onChange={set("fullName")} placeholder="Enter your full name" />
-        <Field label="Email Address" icon={AtSign} type="email" required value={form.email}
+        <Field label="Gmail Address" icon={AtSign} type="email" required
+          pattern="[^@\s]+@[Gg][Mm][Aa][Ii][Ll]\.com"
+          title="Use an existing Gmail address that you can access"
+          autoComplete="email" value={form.email}
           onChange={set("email")} placeholder="you@gmail.com" />
-        <Field label="Password" icon={Lock} type="password" required value={form.password}
-          onChange={set("password")} placeholder="Min 8 chars, upper, lower, number" />
+        <Field label="Password" icon={Lock} type="password" required minLength={8}
+          autoComplete="new-password" value={form.password}
+          onChange={set("password")} placeholder="At least 8 characters" />
         <Field label="Confirm Password" icon={ShieldCheck} type="password" required
           value={form.confirm} onChange={set("confirm")} placeholder="Confirm your password" />
 

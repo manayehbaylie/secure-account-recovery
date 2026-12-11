@@ -16,18 +16,16 @@ const RESEND_COOLDOWN_MS = 60 * 1000;      // ዳግም ለመጠየቅ የሚ�
 const RESET_TOKEN_TTL_MS = 10 * 60 * 1000; // የreset token ጊዜ (10 ደቂቃ)
 
 // ---------- Validation schemas ----------
-const emailSchema = z.object({ email: z.string().email().toLowerCase() });
+const emailSchema = z.object({ email: z.string().trim().email().toLowerCase() });
 
-const strongPassword = z
-  .string()
-  .min(8)
-  .regex(/[A-Z]/, "Needs an uppercase letter")
-  .regex(/[a-z]/, "Needs a lowercase letter")
-  .regex(/[0-9]/, "Needs a number");
+const passwordSchema = z.string().min(8);
 
-const registerSchema = emailSchema.extend({
+const registerSchema = z.object({
+  email: z.string().trim().email().toLowerCase().refine((email) => email.endsWith("@gmail.com"), {
+    message: "Use a Gmail address",
+  }),
   fullName: z.string().trim().min(2).max(80),
-  password: strongPassword,
+  password: passwordSchema,
 });
 
 const loginSchema = emailSchema.extend({ password: z.string().min(1) });
@@ -38,7 +36,7 @@ const verifySchema = emailSchema.extend({
 
 const resetSchema = z.object({
   resetToken: z.string().min(10),
-  newPassword: strongPassword,
+  newPassword: passwordSchema,
 });
 
 // ---------- Register ----------
@@ -49,14 +47,14 @@ router.post("/register", async (req, res) => {
   }
 
   const { email, fullName, password } = parsed.data;
+  const userRef = db.collection("users").doc(email);
 
   try {
-    const ref = db.collection("users").doc(email);
-    if ((await ref.get()).exists) {
+    if ((await userRef.get()).exists) {
       return res.status(409).json({ message: "Account already exists" });
     }
 
-    await ref.set({
+    await userRef.create({
       email,
       fullName,
       passwordHash: await bcrypt.hash(password, 12),
